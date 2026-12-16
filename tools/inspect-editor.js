@@ -8,20 +8,13 @@ const os = require('os');
 
 const ROOT = path.join(__dirname, '..');
 
-// Stub every channel the renderer invokes during init.
-const handlers = {
-  'get-settings': {}, 'get-recent': [], 'editor-ready': [],
-  'set-active-document': true, 'add-recent': true,
-  'read-file': '', 'read-dir': [], 'get-dir-tree': null,
-  'get-welcome': null, 'confirm-discard': 1,
-};
-for (const ch of Object.keys(handlers)) ipcMain.handle(ch, () => handlers[ch]);
-// catch-all for anything else
-for (const ch of ['write-file','save-dialog','open-file-dialog','open-folder-dialog',
-  'save-settings','export-pdf','export-html','show-item-in-folder','open-external',
-  'show-error']) {
-  ipcMain.handle(ch, () => null);
-}
+const sample = '# Welcome to macno\n\n' + Array.from({ length: 40 }, (_, i) =>
+  '## Section ' + i + '\n\nLorem ipsum dolor sit amet, consectetur adipiscing elit. Long paragraph to force scrolling.\n\n'
+).join('');
+ipcMain.handle('get-settings', () => ({}));
+ipcMain.handle('get-welcome', () => sample);
+for (const ch of ['get-recent', 'editor-ready']) ipcMain.handle(ch, () => []);
+for (const ch of ['set-active-document', 'save-settings']) ipcMain.handle(ch, () => null);
 
 function log(...a){ process.stdout.write(a.join(' ') + '\n'); }
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
@@ -29,39 +22,15 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 app.whenReady().then(async () => {
   const win = new BrowserWindow({
     show: false, width: 1600, height: 900,
-    webPreferences: { preload: path.join(ROOT, 'preload.js'), contextIsolation: true, nodeIntegration: false, webSecurity: false },
+    webPreferences: { preload: path.join(ROOT, 'preload.js'), contextIsolation: true, nodeIntegration: false },
   });
   await win.loadFile(path.join(ROOT, 'src', 'index.html'));
 
-  // wait for vditor instance ready
-  for (let i = 0; i < 80; i++) {
-    const ok = await win.webContents.executeJavaScript(
-      `(typeof state!=='undefined') && !!(state && state.vditor) && !!document.querySelector('.vditor-ir')`
-    ).catch(() => false);
-    if (ok) break;
-    await sleep(200);
+  const deadline = Date.now() + 15000;
+  while (!await win.webContents.executeJavaScript("document.querySelectorAll('.vditor-ir h2').length === 40")) {
+    if (Date.now() >= deadline) throw new Error('Inspection document did not render');
+    await sleep(100);
   }
-  await sleep(300);
-
-  // Load real content (incl. a code block) so we can confirm the editable area
-  // is seamless while real code blocks keep their box.
-  // Retry setValue until it sticks, then poll until the IR DOM has actually rendered.
-  let loaded = 0;
-  for (let attempt = 0; attempt < 12; attempt++) {
-    const got = await win.webContents.executeJavaScript(`(() => {
-      let md = '# Welcome to macno\\n\\n';
-      for (let i = 0; i < 40; i++) md += '## Section ' + i + '\\n\\nLorem ipsum dolor sit amet, consectetur adipiscing elit. Long paragraph to force scrolling.\\n\\n';
-      try { state.vditor.setValue(md); } catch(e) { return -1; }
-      return state.vditor.getValue().length;
-    })()`).catch(() => -1);
-    await sleep(300);
-    loaded = await win.webContents.executeJavaScript(
-      `(() => { const e = document.querySelector('.vditor-ir'); return e ? (e.innerText||'').length : 0; })()`
-    ).catch(() => 0);
-    if (loaded > 800) break;
-  }
-  log('rendered innerText length: ' + loaded);
-  await sleep(600);
 
   const report = await win.webContents.executeJavaScript(`(() => {
     const sels = ['#editor-wrapper','#document-editors','.vditor','.vditor-content','.vditor-ir','.vditor-reset'];

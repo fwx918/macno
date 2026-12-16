@@ -20,10 +20,14 @@ function canonical(p) {
   return path.resolve(p).replace(/[\\/]+$/, '').toLowerCase();
 }
 
+function samePath(a, b) {
+  return canonical(a) === canonical(b);
+}
+
 function isInsideOrEqual(rootPath, targetPath) {
   const root = canonical(rootPath);
   const target = canonical(targetPath);
-  return target === root || target.startsWith(root + path.sep.toLowerCase());
+  return target === root || target.startsWith(root + path.sep);
 }
 
 function assertDirectoryInRoot(rootPath, directoryPath) {
@@ -39,7 +43,7 @@ function assertMutableTarget(rootPath, targetPath) {
   if (!rootPath || !targetPath || !isInsideOrEqual(rootPath, targetPath)) {
     throw new Error('The selected item must be inside the open folder.');
   }
-  if (canonical(rootPath) === canonical(targetPath)) {
+  if (samePath(rootPath, targetPath)) {
     throw new Error('The open folder itself cannot be changed here.');
   }
   if (!fs.existsSync(targetPath)) throw new Error('The selected item no longer exists.');
@@ -75,7 +79,7 @@ function renameEntry(rootPath, targetPath, newName) {
   const sourcePath = assertMutableTarget(rootPath, targetPath);
   const destinationPath = path.join(path.dirname(sourcePath), validateEntryName(newName));
   if (sourcePath === destinationPath) return sourcePath;
-  if (canonical(sourcePath) === canonical(destinationPath)) {
+  if (samePath(sourcePath, destinationPath)) {
     fs.renameSync(sourcePath, destinationPath);
     return destinationPath;
   }
@@ -103,6 +107,7 @@ function duplicateFile(rootPath, targetPath) {
 
 module.exports = {
   validateEntryName,
+  samePath,
   isInsideOrEqual,
   assertDirectoryInRoot,
   assertMutableTarget,

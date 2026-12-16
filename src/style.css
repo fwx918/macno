@@ -494,7 +494,7 @@ html, body { height: 100%; overflow: hidden; background: var(--bg); color: var(-
 .source-document #document-title { font-size: 21px; }
 .source-document #document-editors { display: flex; flex: 1; min-height: 0; }
 .source-document .document-editor { display: flex; flex: 1; min-width: 0; min-height: 0; }
-.document-source, .html-preview {
+.source-frame, .document-source, .html-preview {
   display: block;
   width: 100%;
   flex: 1;
@@ -502,6 +502,7 @@ html, body { height: 100%; overflow: hidden; background: var(--bg); color: var(-
 }
 .html-preview { background: #fff; }
 .document-source {
+  height: 100%;
   resize: none;
   color: var(--text);
   background: var(--editor-bg);

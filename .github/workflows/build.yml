@@ -58,14 +58,16 @@ jobs:
       - name: Verify packages and write checksums
         env:
           MACNO_VERSION: ${{ steps.version.outputs.number }}
+          UPGRADE_FROM: '1.1.0'
+          UPGRADE_SHA256: '8947d0d5c22860b11d14e0c4dbffd3017312012943dd6fc68693f1c14fbe4d95'
         run: |
-          $arguments = @{ Version = $env:MACNO_VERSION }
-          if ($env:MACNO_VERSION -eq '1.1.0') {
-            $previous = Join-Path $env:RUNNER_TEMP 'macno-1.0.4-win-x64.exe'
-            Invoke-WebRequest -Uri 'https://github.com/fwx918/macno/releases/download/v1.0.4/macno-1.0.4-win-x64.exe' -OutFile $previous
-            $arguments.UpgradeInstaller = $previous
+          $name = "macno-$env:UPGRADE_FROM-win-x64.exe"
+          $previous = Join-Path $env:RUNNER_TEMP $name
+          Invoke-WebRequest -Uri "https://github.com/fwx918/macno/releases/download/v$env:UPGRADE_FROM/$name" -OutFile $previous
+          if ((Get-FileHash -LiteralPath $previous -Algorithm SHA256).Hash -ne $env:UPGRADE_SHA256) {
+            throw 'Upgrade installer checksum mismatch.'
           }
-          ./tools/verify-packages.ps1 @arguments
+          ./tools/verify-packages.ps1 -Version $env:MACNO_VERSION -UpgradeInstaller $previous
 
       - uses: actions/upload-artifact@v4
         with:

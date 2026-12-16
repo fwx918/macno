@@ -1,9 +1,9 @@
-## macno 1.1.0
+## macno 1.1.1
 
-- Open local HTML and HTM files in a static preview, switch to source, and save edits as HTML. The preview can load images and styles from the document folder. Page scripts and remote assets are disabled.
-- Keep Markdown, TXT, and HTML documents open in separate tabs. Each tab retains its own editing state and unsaved changes.
-- Right-click documents in Files, Recent, or the tab bar to create a copy, copy a full or folder-relative path, or select the file in Windows File Explorer.
-- Recognize Markdown, TXT, and HTML at a glance with distinct monochrome file icons.
-- Open UTF-8 HTML and TXT, including files with a BOM. macno warns before editing files it cannot reliably decode.
+- Undo and redo in TXT and HTML source now stay in the active tab, even after editing and saving a different tab.
+- Large Markdown documents now refresh the outline and word count from a single read. Switching tabs cancels the previous tab's pending refresh.
+- When Files is hidden, saving edits to an existing file skips a full folder scan. Reopening Files picks up changes made outside macno. Save As and file management actions still refresh the tree.
+- Menus, keyboard shortcuts and the sidebar use the same file and folder pickers. Recent files and file operations now agree on Windows drive and network share roots.
+- The editor uses Electron's default web security settings. Local HTML preview retains its script and remote resource restrictions.
 
-Download the Windows x64 installer (`macno-1.1.0-win-x64.exe`) or the portable app (`macno-1.1.0-portable.exe`). Compare the download against `SHA256SUMS.txt` to verify the file.
+Download the Windows x64 installer (`macno-1.1.1-win-x64.exe`) or portable app (`macno-1.1.1-portable.exe`). Check the file against `SHA256SUMS.txt` before running it.

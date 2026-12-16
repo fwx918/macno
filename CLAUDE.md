@@ -11,7 +11,7 @@ macno —— 一款高度还原 Typora 的 Windows Markdown 编辑器。本文�
 
 ## 技术栈
 
-- **Electron 42** —— 桌面外壳。⚠️ 二进制是手动从 npmmirror 下载放到 `node_modules/electron/dist/electron.exe` 的,**不是 `npm install` 装的**。
+- **Electron 42** —— 桌面外壳。用 `npm ci` 安装锁定版本。
 - **vditor 3.11.x** —— Markdown 编辑引擎,用 IR(即时渲染)模式。
 - **原生 JS / CSS** —— 无前端框架。
 
@@ -37,7 +37,7 @@ macno —— 一款高度还原 Typora 的 Windows Markdown 编辑器。本文�
 npm start
 ```
 
-`webSecurity: false` 是必须的,否则 vditor 的资源无法通过 file:// 加载。
+保留 Electron 默认网页安全设置。Vditor 依赖随包附带，HTML 静态预览通过独立协议加载。
 
 ## 构建 Windows 安装包
 
@@ -58,10 +58,7 @@ npm run build:win
 
 ## 发布新版本(标准流程)
 
-1. 改 `package.json` 的 `version`(如 `1.0.2`)
-2. 提交:`git add package.json && git commit -m "chore: bump version to v1.0.2" && git push`
-3. 打 tag 触发云端构建:`git tag v1.0.2 && git push origin v1.0.2`
-4. GitHub Actions(`.github/workflows/build.yml`,纯 Windows runner)自动构建并把 `.exe` 发布到 Releases 页
+按 [BUILD.md](BUILD.md) 验证本地测试和 Windows 候选包。同步 `package.json` 和 `package-lock.json` 的版本，更新 `RELEASE_NOTES.md`，核对升级测试的旧版安装包与校验值。版本标签触发 GitHub Actions 创建发布草稿，核验附件后再发布。
 
 版本号规则:补丁 `x.y.Z`(bug 修复)/ 次版本 `x.Y.0`(新功能)/ 主版本 `X.0.0`(大改)。
 

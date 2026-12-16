@@ -5,7 +5,7 @@ const fsSync = require('node:fs');
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
-const { app, BrowserWindow, clipboard, dialog, shell } = require('electron');
+const { app, BrowserWindow, clipboard, dialog, Menu, shell } = require('electron');
 const { setTimeout: delay } = require('node:timers/promises');
 
 async function waitFor(check, description) {
@@ -45,7 +45,12 @@ async function run() {
     prompts.push(options.title);
     return { response: queuedChoices.length ? queuedChoices.shift() : options.cancelId };
   };
-  dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [textPath] });
+  const opened = [];
+  dialog.showOpenDialog = async (_, options) => {
+    const kind = options.properties[0];
+    opened.push(kind);
+    return { canceled: false, filePaths: [kind === 'openDirectory' ? documents : textPath] };
+  };
   dialog.showSaveDialog = async () => ({ canceled: !saveDestination, filePath: saveDestination });
   shell.showItemInFolder = file => { selectedInExplorer = file; };
   app.commandLine.appendSwitch('user-data-dir', userData);
@@ -86,10 +91,11 @@ async function run() {
   await js(() => {
     const doc = state.currentFile;
     doc.source.setSelectionRange(0, 0);
-    if (!document.execCommand('insertText', false, '<!-- Edited -->\n')) throw new Error('Cannot edit source');
+    if (!doc.source.ownerDocument.execCommand('insertText', false, '<!-- Edited -->\n')) throw new Error('Cannot edit source');
     doc.source.setSelectionRange(17, 22);
   });
-  await js(folder => openFolder(folder), documents);
+  await js(() => document.querySelector('#btn-open-folder').click());
+  await waitFor(() => js(() => document.querySelectorAll('.tree-item').length > 0), 'folder opened from sidebar');
   await rightClickTree(markdownPath);
   assert.ok(await js(() => {
     const menu = document.querySelector('#file-context-menu').getBoundingClientRect();
@@ -98,20 +104,58 @@ async function run() {
   await clickMenuItem('Open in New Tab');
   await waitFor(async () => (await readActive()) === markdownPath, 'Markdown opened in second tab');
   assert.match(await js(() => documentContent()), /# Markdown/);
+  assert.equal(await js(() => {
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'F8' }));
+    return state.focusMode && getEditorEl().classList.contains('focus-mode');
+  }), true);
+  await js(() => handleMenuAction('focus-mode'));
+  assert.equal(await js(() => state.focusMode), false);
   await js(() => toggleSourceMode());
   assert.equal(await js(() => state.vditor.vditor.currentMode), 'sv');
   await js(() => toggleSourceMode());
   assert.equal(await js(() => state.vditor.vditor.currentMode), 'ir');
-  await js(() => doMenuOpen());
-  assert.equal(await readActive(), textPath);
+  await js(() => document.dispatchEvent(new KeyboardEvent('keydown', { ctrlKey: true, key: 'o', cancelable: true })));
+  await waitFor(async () => (await readActive()) === textPath, 'open from keyboard');
+  const fileMenu = Menu.getApplicationMenu().items[0].submenu;
+  await fileMenu.items.find(item => item.label === 'Open File…').click();
+  await js(async () => { await opening; });
+  assert.deepEqual(opened, ['openDirectory', 'openFile', 'openFile']);
   assert.equal(await js(() => documentContent()), '# plain *literal*\n');
   assert.deepEqual(await js(() => [...document.querySelectorAll('#document-tabs .file-type-icon')]
     .map(e => e.dataset.type)), ['html', 'markdown', 'text']);
+  const visibleChange = path.join(documents, 'visible.txt');
+  await fs.writeFile(visibleChange, 'external addition');
+  await js(async () => {
+    const doc = state.currentFile;
+    doc.source.focus();
+    doc.source.setSelectionRange(0, 0);
+    doc.source.ownerDocument.execCommand('insertText', false, 'Edited ');
+    doc.source.dispatchEvent(new KeyboardEvent('keydown', { ctrlKey: true, key: 'S', cancelable: true, bubbles: true }));
+    await doc.saving;
+  });
+  assert.equal(await fs.readFile(textPath, 'utf8'), 'Edited # plain *literal*\r\n');
+  assert.ok(await js(p => [...document.querySelectorAll('.tree-item')].some(el => el.dataset.path === p), visibleChange),
+    'visible tree still picks up external edits on save');
+  assert.equal(await js(() => {
+    showFindBar(true);
+    dom.findInput.value = 'literal';
+    dom.replaceInput.value = 'updated';
+    doReplaceOne();
+    hideFindBar();
+    return documentContent();
+  }), 'Edited # plain *updated*\n');
+  wc.undo();
+  await waitFor(async () => (await js(() => documentContent())) === 'Edited # plain *literal*\n', 'undo replace in TXT');
+  assert.equal(await js(() => saveFile()), true);
   for (const theme of ['dark', 'github', 'solarized', 'light']) {
     assert.equal(await js(value => {
       applyTheme(value);
+      const { source, sourceFrame } = state.currentFile;
       const icons = [...document.querySelectorAll('#document-tabs .file-type-icon svg path')];
-      return document.documentElement.dataset.theme === value && icons.length === 3 &&
+      return document.documentElement.dataset.theme === value &&
+        source.ownerDocument.documentElement.dataset.theme === value &&
+        source.clientHeight > 100 && source.clientHeight === sourceFrame.clientHeight &&
+        getComputedStyle(source).color === getComputedStyle(document.body).color && icons.length === 3 &&
         new Set(icons.map(icon => icon.getAttribute('d'))).size === 3;
     }, theme), true);
   }
@@ -139,16 +183,21 @@ async function run() {
   assert.equal(await js(() => state.documents.length), 3);
   assert.equal(await js(() => state.currentFile.htmlMode), 'source');
   assert.deepEqual(await js(() => [state.currentFile.source.selectionStart, state.currentFile.source.selectionEnd]), [17, 22]);
-  assert.equal(await js(() => {
-    state.currentFile.source.focus();
-    state.currentFile.source.setSelectionRange(0, 0);
-    return document.execCommand('undo');
-  }), true);
-  assert.equal(await js(() => documentContent()), source);
-  assert.equal(await js(() => document.execCommand('redo')), true);
+  wc.undo();
+  await waitFor(async () => (await js(() => documentContent())) === source, 'undo in HTML after editing TXT');
+  wc.redo();
+  await waitFor(async () => (await js(() => documentContent())) === '<!-- Edited -->\n' + source, 'redo in HTML');
+  assert.equal(await js(() => state.documents.find(doc => doc.type === 'text').modified), false);
+  const external = path.join(documents, 'external.txt');
+  await fs.writeFile(external, 'added by another program');
+  await js(() => switchPanel('outline'));
   assert.equal(await js(() => saveFile()), true);
   const edited = html.replace('\uFEFF', '\uFEFF<!-- Edited -->\r\n');
   assert.deepEqual(await fs.readFile(htmlPath), Buffer.from(edited));
+  const hasExternal = () => js(p => [...document.querySelectorAll('.tree-item')].some(el => el.dataset.path === p), external);
+  assert.equal(await hasExternal(), false, 'same-path save leaves hidden tree untouched');
+  await js(() => switchPanel('files'));
+  assert.equal(await hasExternal(), true, 'showing Files picks up external additions');
 
   await rightClickTree(htmlPath);
   await clickMenuItem('Rename');
@@ -173,11 +222,13 @@ async function run() {
   saveDestination = path.join(assets, 'Saved As.html');
   assert.equal(await js(() => saveFileAs()), true);
   assert.deepEqual(await fs.readFile(saveDestination), Buffer.from(edited));
+  assert.ok(await js(p => [...document.querySelectorAll('.tree-item')].some(el => el.dataset.path === p), saveDestination),
+    'Save As updates the tree even while hidden');
   const editAfterRename = await js(() => {
     state.currentFile.source.focus();
     state.currentFile.source.setSelectionRange(0, 0);
     return {
-      edited: document.execCommand('insertText', false, ' unsaved'),
+      edited: state.currentFile.source.ownerDocument.execCommand('insertText', false, ' unsaved'),
       active: document.activeElement?.outerHTML.slice(0, 160),
       htmlMode: state.currentFile.htmlMode,
       modal: document.querySelector('#rename-dialog').open,
@@ -196,7 +247,7 @@ async function run() {
   assert.deepEqual(errors, []);
   // Fixture cleanup happens after releasing Chromium's profile handles.
   win.destroy();
-  console.log('Desktop checks passed: HTML preview, source save, tabs, undo, menu targets, clipboard, rename, and cancel close.');
+  console.log('Desktop checks passed: HTML preview, save, tabs, undo, shortcuts, file tree, menus, clipboard, rename, and cancel close.');
 }
 
 const timeout = setTimeout(() => {

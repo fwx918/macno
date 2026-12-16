@@ -76,8 +76,8 @@ After verifying the candidate, tag the selected commit. The tag must match the
 version in both package manifests:
 
 ```powershell
-git tag v1.1.0
-git push origin v1.1.0
+git tag v1.1.1
+git push origin v1.1.1
 ```
 
 The tag build runs the same tests and package checks, then uploads both
@@ -88,8 +88,11 @@ See `.github/workflows/build.yml`.
 To rerun the package checks on downloaded artifacts, use:
 
 ```powershell
-pwsh -File tools/verify-packages.ps1 -Version 1.1.0 -PackageDirectory release
+pwsh -File tools/verify-packages.ps1 -Version 1.1.1 -PackageDirectory release
 ```
 
 Run installer checks on a dedicated Windows test machine with Administrator
 rights. Pass `-PortableOnly` to test the portable package without elevation.
+The Windows workflow also tests an upgrade from a published installer. When
+changing the baseline, update `UPGRADE_FROM` and `UPGRADE_SHA256` together in
+`.github/workflows/build.yml` using the verified installer and its checksum.

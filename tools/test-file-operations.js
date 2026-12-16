@@ -63,6 +63,14 @@ try {
   test('protects the open folder root from rename or trash validation', () => {
     rejects(() => ops.assertMutableTarget(root, root), /itself/i);
   });
+  test('compares drive and UNC roots without matching sibling paths', () => {
+    assert.ok(ops.isInsideOrEqual('C:\\', 'c:\\Notes.md'));
+    assert.ok(ops.samePath('C:\\Docs\\', 'c:/docs'));
+    assert.ok(ops.isInsideOrEqual('\\\\work\\share\\', '\\\\WORK\\share\\Docs\\Note.md'));
+    assert.ok(!ops.isInsideOrEqual('\\\\work\\share', '\\\\work\\shared\\Note.md'));
+    assert.ok(!ops.isInsideOrEqual('C:\\Docs', 'C:\\Docs2\\file.txt'));
+    assert.ok(!ops.isInsideOrEqual('C:\\Docs', 'C:\\Docs\\..\\file.txt'));
+  });
 } finally {
   fs.rmSync(root, { recursive: true, force: true });
   fs.rmSync(outside, { recursive: true, force: true });

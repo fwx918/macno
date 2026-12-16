@@ -1,6 +1,6 @@
 'use strict';
 
-const { app, BrowserWindow, Menu, dialog, ipcMain, shell, clipboard, nativeTheme, protocol } = require('electron');
+const { app, BrowserWindow, Menu, dialog, ipcMain, shell, clipboard, protocol } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -44,25 +44,15 @@ function saveRecent(list) {
   try { fs.writeFileSync(recentFilesPath, JSON.stringify(list)); } catch {}
 }
 function addRecent(filePath) {
-  let list = loadRecent().filter(p => !samePath(p, filePath));
+  let list = loadRecent().filter(p => !fileOps.samePath(p, filePath));
   list.unshift(filePath);
   if (list.length > 20) list = list.slice(0, 20);
   saveRecent(list);
   rebuildMenu();
 }
 
-function samePath(a, b) {
-  return path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase();
-}
-
-function pathWithin(parentPath, candidatePath) {
-  const parent = path.resolve(parentPath);
-  const candidate = path.resolve(candidatePath);
-  return samePath(parent, candidate) || candidate.toLowerCase().startsWith((parent + path.sep).toLowerCase());
-}
-
 function rebasePath(candidatePath, oldBase, newBase) {
-  if (!pathWithin(oldBase, candidatePath)) return candidatePath;
+  if (!fileOps.isInsideOrEqual(oldBase, candidatePath)) return candidatePath;
   return path.join(newBase, path.relative(oldBase, candidatePath));
 }
 
@@ -73,7 +63,7 @@ function remapRecent(oldPath, newPath) {
 }
 
 function removeRecentUnder(targetPath) {
-  saveRecent(loadRecent().filter(p => !pathWithin(targetPath, p)));
+  saveRecent(loadRecent().filter(p => !fileOps.isInsideOrEqual(targetPath, p)));
   rebuildMenu();
 }
 
@@ -251,19 +241,8 @@ ipcMain.handle('save-dialog', async (_, { defaultPath, type }) => {
   return result.canceled ? null : result.filePath;
 });
 
-ipcMain.handle('open-file-dialog', async () => {
-  const result = await dialog.showOpenDialog(mainWindow, {
-    filters: openFilters,
-    properties: ['openFile'],
-  });
-  if (result.canceled || !result.filePaths[0]) return null;
-  return result.filePaths[0];
-});
-
-ipcMain.handle('open-folder-dialog', async () => {
-  const result = await dialog.showOpenDialog(mainWindow, { properties: ['openDirectory'] });
-  return result.canceled ? null : result.filePaths[0];
-});
+ipcMain.handle('open-file-dialog', menuOpenFile);
+ipcMain.handle('open-folder-dialog', menuOpenFolder);
 
 ipcMain.handle('create-markdown', async (_, { rootPath, directoryPath, name }) => {
   return fileOps.createMarkdown(rootPath, directoryPath, name);
@@ -425,16 +404,6 @@ ipcMain.handle('get-welcome', () => {
   catch { return null; }
 });
 
-ipcMain.handle('read-dir', async (_, dirPath) => {
-  try {
-    return fs.readdirSync(dirPath, { withFileTypes: true }).map(e => ({
-      name: e.name,
-      isDir: e.isDirectory(),
-      path: path.join(dirPath, e.name),
-    }));
-  } catch { return []; }
-});
-
 // Recursive directory tree (max depth 5). Beyond the limit, non-empty
 // directories get a stub entry so deep folders don't silently look empty.
 function getDirTree(dirPath, depth) {
@@ -494,7 +463,6 @@ app.whenReady().then(() => {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
-      webSecurity: false, // needed for local vditor assets in dev
     },
     show: false,
   };

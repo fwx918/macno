@@ -18,7 +18,6 @@ contextBridge.exposeInMainWorld('api', {
 
   // Directory
   getDirTree: (dirPath) => ipcRenderer.invoke('get-dir-tree', dirPath),
-  readDir: (dirPath) => ipcRenderer.invoke('read-dir', dirPath),
 
   // Recent files
   getRecent: () => ipcRenderer.invoke('get-recent'),
@@ -61,8 +60,5 @@ contextBridge.exposeInMainWorld('api', {
       ipcRenderer.on(channel, handler);
       return () => ipcRenderer.removeListener(channel, handler);
     }
-  },
-  once: (channel, callback) => {
-    ipcRenderer.once(channel, (_, ...args) => callback(...args));
   },
 });

@@ -19,6 +19,7 @@ async function waitFor(check, label) {
 async function main() {
   const [executable, fixture, profileMode] = process.argv.slice(2);
   const document = path.resolve(fixture, '验证 文档.HTM');
+  const markdown = path.resolve(fixture, '笔记.md');
   const recent = path.resolve(fixture, 'Existing.txt');
   const profile = path.resolve(fixture, 'profile');
   const sample = '<!doctype html>\r\n<h1>Windows package smoke</h1>\r\n';
@@ -28,6 +29,7 @@ async function main() {
     await fs.writeFile(path.join(profile, 'recent.json'), JSON.stringify([recent]));
   }
   await fs.writeFile(document, sample);
+  await fs.writeFile(markdown, '# Package check\n\n**Markdown** 中文\n');
   await fs.writeFile(recent, 'Existing document');
   await fs.rm(path.join(profile, 'DevToolsActivePort'), { force: true });
   const app = spawn(executable, ['--remote-debugging-port=0', '--user-data-dir=' + profile, document], {
@@ -74,10 +76,19 @@ async function main() {
     assert.equal(await evaluate(`(async () => {
       document.querySelector('[data-html-mode="source"]').click();
       state.currentFile.source.setSelectionRange(0, 0);
-      document.execCommand('insertText', false, '<!-- packaged edit -->\\n');
+      state.currentFile.source.ownerDocument.execCommand('insertText', false, '<!-- packaged edit -->\\n');
       return await saveFile();
     })()`), true);
     assert.equal(await fs.readFile(document, 'utf8'), '<!-- packaged edit -->\r\n' + sample);
+    await evaluate(`(async () => {
+      await openPath(${JSON.stringify(markdown)});
+    })()`);
+    await waitFor(() => evaluate(`
+      state.currentFile?.type === 'markdown' &&
+      document.querySelector('.vditor-ir strong')?.textContent.includes('Markdown') &&
+      document.querySelector('.outline-item')?.textContent === 'Package check' &&
+      parseInt(document.querySelector('#status-chars').textContent, 10) === documentContent().length
+    `), 'packaged Markdown editor, outline and character count');
     await evaluate('setTimeout(() => window.close(), 20); true');
     await waitFor(async () => {
       try { await fetch('http://127.0.0.1:' + port + '/json/version'); return false; }

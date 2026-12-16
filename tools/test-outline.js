@@ -49,7 +49,7 @@ const sandbox = {
 };
 vm.createContext(sandbox);
 vm.runInContext(
-  code + '\n;globalThis.__test = { state, jumpToHeading, extractHeadings, normalizeHeading, stripInlineMd };',
+  code + '\n;globalThis.__test = { state, dom, jumpToHeading, extractHeadings, updateDocumentStats };',
   sandbox
 );
 const T = sandbox.__test;
@@ -108,6 +108,20 @@ reset(els2); T.jumpToHeading(5, 'Notes');
 check('3rd outline "Notes" -> 3rd rendered "Notes" (DOM idx 6)', targetedIndex(els2) === 6, 'targeted ' + targetedIndex(els2));
 reset(els2); T.jumpToHeading(1, 'Notes');
 check('1st outline "Notes" -> 1st rendered "Notes" (DOM idx 2)', targetedIndex(els2) === 2, 'targeted ' + targetedIndex(els2));
+
+console.log('document statistics:');
+let reads = 0;
+T.state.currentFile = { editor: { getValue() { reads++; return '# 标题\n\nBody'; } } };
+T.updateDocumentStats();
+check('one Markdown read feeds both outline and counts', reads === 1 &&
+  T.state.outlineHeadings[0]?.text === '标题' && T.dom.statusChars.textContent === '10 chars' &&
+  T.dom.statusWords.textContent === '4 words');
+for (const type of ['text', 'html']) {
+  T.state.currentFile = { type, source: { value: '# hello' } };
+  T.updateDocumentStats();
+  check(type + ' counts literal text without Markdown headings',
+    T.state.outlineHeadings.length === 0 && T.dom.statusWords.textContent === '2 words');
+}
 
 console.log('\n' + pass + ' passed, ' + fail + ' failed');
 process.exit(fail === 0 ? 0 : 1);

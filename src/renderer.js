@@ -25,10 +25,8 @@ const $ = (sel) => document.querySelector(sel);
 const $$ = (sel) => [...document.querySelectorAll(sel)];
 
 const dom = {
-  app: $('#app'),
   sidebar: $('#sidebar'),
   resizeHandle: $('#resize-handle'),
-  sidebarContent: $('#sidebar-content'),
   tabBtns: $$('.tab-btn'),
   panels: $$('.panel'),
   outlineTree: $('#outline-tree'),
@@ -109,8 +107,6 @@ function makeVditorOptions(doc, content, onReady) {
     value: content || '',
     after: onReady,
     input: () => onEditorInput(doc),
-    focus: () => {},
-    blur: () => {},
     keydown: (e) => handleEditorKeydown(e),
   };
 }
@@ -136,15 +132,11 @@ function onEditorInput(doc = state.currentFile) {
   if (state.currentFile === doc) scheduleDocUpdate();
 }
 
-// Outline + word count both call vditor.getValue() (a full serialize), so they
-// share one debounce instead of running on every keystroke.
+// Share one full document read per refresh.
 let docUpdateTimer = null;
 function scheduleDocUpdate() {
   clearTimeout(docUpdateTimer);
-  docUpdateTimer = setTimeout(() => {
-    updateOutline();
-    updateWordCount();
-  }, 400);
+  docUpdateTimer = setTimeout(updateDocumentStats, 400);
 }
 
 function handleEditorKeydown(e) {
@@ -174,9 +166,9 @@ function setDocumentContent(content) {
   if (doc.editor) doc.editor.setValue(content);
   else {
     // A single native editing command keeps replace undoable.
-    doc.source.focus();
+    focusSource(doc);
     doc.source.select();
-    if (document.execCommand('insertText', false, content)) return;
+    if (doc.source.ownerDocument.execCommand('insertText', false, content)) return;
     doc.source.value = content;
   }
   onEditorInput(doc);
@@ -199,12 +191,25 @@ async function createDocument(filePath, rawContent, type, placeholder = false) {
   if (type === 'markdown') {
     await initVditor(doc, decoded.text);
   } else {
-    doc.source = document.createElement('textarea');
+    // Chromium shares undo history across textareas in a document. Give each
+    // source its own blank document. Only the textarea value receives file data.
+    const frame = document.createElement('iframe');
+    frame.className = 'source-frame';
+    frame.title = type === 'html' ? 'HTML source' : 'Plain text';
+    frame.setAttribute('sandbox', 'allow-same-origin');
+    panel.appendChild(frame);
+    doc.sourceFrame = frame;
+    const page = frame.contentDocument;
+    page.head.appendChild($('link[href="style.css"]').cloneNode());
+    setupKeyboardShortcuts(page);
+    setupDragDrop(page);
+    doc.source = page.createElement('textarea');
     doc.source.className = 'document-source';
     doc.source.spellcheck = false;
-    doc.source.setAttribute('aria-label', type === 'html' ? 'HTML source' : 'Plain text');
+    doc.source.setAttribute('aria-label', frame.title);
     doc.source.value = decoded.text;
     doc.source.addEventListener('input', () => onEditorInput(doc));
+    page.body.appendChild(doc.source);
     if (type === 'html') {
       doc.source.wrap = 'off';
       doc.preview = document.createElement('iframe');
@@ -213,7 +218,6 @@ async function createDocument(filePath, rawContent, type, placeholder = false) {
       doc.preview.setAttribute('sandbox', 'allow-popups');
       panel.appendChild(doc.preview);
     }
-    panel.appendChild(doc.source);
   }
   doc.initializing = false;
   state.documents.push(doc);
@@ -240,9 +244,10 @@ function activateDocument(doc) {
     selection.addRange(doc.selection);
   }
   syncDocumentState();
+  if (doc.source && !doc.sourceFrame.classList.contains('hidden')) focusSource(doc);
   selectTreePath(doc.path);
-  updateOutline();
-  updateWordCount();
+  clearTimeout(docUpdateTimer);
+  updateDocumentStats();
   if (!dom.findBar.classList.contains('hidden')) doFind();
 }
 
@@ -325,7 +330,7 @@ function updateDocumentMode(doc) {
   dom.editorWrapper.classList.toggle('source-document', !doc.editor);
   dom.editorWrapper.classList.toggle('typewriter-mode', Boolean(doc.editor && state.typewriterMode));
   if (html) {
-    doc.source.classList.toggle('hidden', doc.htmlMode !== 'source');
+    doc.sourceFrame.classList.toggle('hidden', doc.htmlMode !== 'source');
     doc.preview.classList.toggle('hidden', doc.htmlMode !== 'preview');
     $$('#html-modes button').forEach(button => {
       button.setAttribute('aria-pressed', String(button.dataset.htmlMode === doc.htmlMode));
@@ -336,11 +341,17 @@ function updateDocumentMode(doc) {
     doc.type === 'text' ? 'TXT' : doc.mode === 'sv' ? 'SOURCE' : 'WYSIWYG';
 }
 
+function focusSource(doc) {
+  // The textarea may still be its frame's active element after a tab switch.
+  doc.sourceFrame.focus({ preventScroll: true });
+  doc.source.focus({ preventScroll: true });
+}
+
 function setHtmlMode(doc, mode) {
   if (doc?.type !== 'html' || doc.htmlMode === mode) return;
   doc.htmlMode = mode;
   updateDocumentMode(doc);
-  if (mode === 'source') doc.source.focus();
+  if (mode === 'source') focusSource(doc);
 }
 
 async function refreshHtmlPreview(doc) {
@@ -483,7 +494,9 @@ async function writeDocumentToDisk(doc, choosePath) {
       selectTreePath(filePath);
       updateDocumentMode(doc);
     }
-    if (state.currentFolder && pathIsInside(state.currentFolder, filePath)) {
+    // Keep external changes visible in Files. Hidden trees reload when shown.
+    const filesVisible = state.sidebarVisible && state.sidebarPanel === 'files';
+    if ((!sameFile || filesVisible) && pathIsInside(state.currentFolder, filePath)) {
       await refreshFileTree();
     }
     if (state.sidebarPanel === 'recent') await loadRecent();
@@ -496,8 +509,7 @@ async function writeDocumentToDisk(doc, choosePath) {
 
 
 // ===== Outline =====
-function updateOutline() {
-  const content = state.vditor ? state.vditor.getValue() : '';
+function updateOutline(content = state.vditor ? state.vditor.getValue() : '') {
   const headings = extractHeadings(content);
   state.outlineHeadings = headings;
   dom.outlineTree.innerHTML = '';
@@ -596,9 +608,10 @@ function jumpToHeading(index, text) {
   setTimeout(() => { target.style.background = ''; }, 1200);
 }
 
-// ===== Word count =====
-function updateWordCount() {
+// ===== Document statistics =====
+function updateDocumentStats() {
   const text = state.currentFile ? documentContent() : '';
+  updateOutline(state.vditor ? text : '');
   const chars = text.length;
   // Count words (handle CJK characters as individual words)
   const words = text
@@ -759,8 +772,7 @@ async function openFolder(folderPath) {
   state.currentFolder = folderPath;
   const parts = folderPath.split(/[/\\]/);
   dom.folderName.textContent = parts[parts.length - 1] || folderPath;
-  await refreshFileTree();
-  switchPanel('files');
+  await switchPanel('files');
 }
 
 async function refreshFileTree({ selectPath = state.selectedTreePath } = {}) {
@@ -1249,27 +1261,23 @@ function setupSidebar() {
     });
   });
 
-  dom.btnOpenFolder.addEventListener('click', async () => {
-    const folder = await window.api.openFolderDialog();
-    if (folder) await openFolder(folder);
-  });
-
-  dom.btnNewFile.addEventListener('click', () => {
-    newFile();
-  });
+  dom.btnOpenFolder.addEventListener('click', () => handleMenuAction('open-folder'));
+  dom.btnNewFile.addEventListener('click', () => handleMenuAction('new'));
 }
 
 function switchPanel(panelName) {
   state.sidebarPanel = panelName;
   dom.tabBtns.forEach(btn => btn.classList.toggle('active', btn.dataset.tab === panelName));
   dom.panels.forEach(panel => panel.classList.toggle('active', panel.id === `panel-${panelName}`));
-  if (panelName === 'recent') loadRecent();
+  if (panelName === 'files') return refreshFileTree();
+  if (panelName === 'recent') return loadRecent();
   if (panelName === 'outline') updateOutline();
 }
 
 function toggleSidebar() {
   state.sidebarVisible = !state.sidebarVisible;
   dom.sidebar.classList.toggle('hidden', !state.sidebarVisible);
+  if (state.sidebarVisible && state.sidebarPanel === 'files') return refreshFileTree();
 }
 
 // ===== Resize handle =====
@@ -1300,15 +1308,15 @@ function setupResizeHandle() {
 }
 
 // ===== Drag & drop =====
-function setupDragDrop() {
-  document.addEventListener('dragover', (e) => {
+function setupDragDrop(target = document) {
+  target.addEventListener('dragover', (e) => {
     e.preventDefault();
     document.body.classList.add('drag-over');
   });
-  document.addEventListener('dragleave', (e) => {
+  target.addEventListener('dragleave', (e) => {
     if (!e.relatedTarget) document.body.classList.remove('drag-over');
   });
-  document.addEventListener('drop', async (e) => {
+  target.addEventListener('drop', async (e) => {
     e.preventDefault();
     document.body.classList.remove('drag-over');
     const files = [...e.dataTransfer.files];
@@ -1391,7 +1399,7 @@ function findNavigate(dir) {
   if (state.currentFile.source) {
     setHtmlMode(state.currentFile, 'source');
     const offset = state.findMatches[state.findIndex];
-    state.currentFile.source.focus();
+    focusSource(state.currentFile);
     state.currentFile.source.setSelectionRange(offset, offset + q.length);
   } else {
     window.find(q, false, dir < 0, true, false, false, false);
@@ -1454,8 +1462,12 @@ function applyTheme(theme) {
 }
 
 function setEditorTheme(doc) {
-  if (!doc.editor || doc.theme === state.theme) return;
+  if (doc.theme === state.theme) return;
   doc.theme = state.theme;
+  if (doc.source) {
+    doc.source.ownerDocument.documentElement.dataset.theme = doc.theme;
+    return;
+  }
   const dark = doc.theme === 'dark';
   doc.editor.setTheme(dark ? 'dark' : 'classic', dark ? 'dark' : 'light',
     dark ? 'github-dark' : 'github');
@@ -1558,24 +1570,26 @@ async function toggleSourceMode() {
 }
 
 // ===== Keyboard shortcuts =====
-function setupKeyboardShortcuts() {
-  document.addEventListener('keydown', (e) => {
-    const ctrl = e.ctrlKey || e.metaKey;
-    if (ctrl && e.key === 's' && !e.shiftKey) { e.preventDefault(); saveFile(); return; }
-    if (ctrl && e.key === 'S') { e.preventDefault(); saveFileAs(); return; }
-    if (ctrl && e.key === 'o' && !e.shiftKey) { e.preventDefault(); doMenuOpen(); return; }
-    if (ctrl && e.key === 'n' && !e.shiftKey) { e.preventDefault(); newFile(); return; }
-    if (ctrl && e.key === 'w' && state.currentFile) { e.preventDefault(); closeDocument(state.currentFile); return; }
-    if (ctrl && e.key === '/') { e.preventDefault(); toggleSourceMode(); return; }
-    if (ctrl && e.key === 'f' && !e.shiftKey) { e.preventDefault(); showFindBar(false); return; }
-    if (ctrl && e.key === 'h') { e.preventDefault(); showFindBar(true); return; }
-    if (ctrl && e.shiftKey && e.key === 'L') { e.preventDefault(); toggleSidebar(); return; }
-    // Ctrl+Shift+1/2/3 are handled by the menu accelerators (with Shift held,
-    // e.key reports '!'/'@'/'#' here, so they can't be matched reliably).
-    if (e.key === 'F8') { e.preventDefault(); toggleFocusMode(); return; }
-    if (e.key === 'F9') { e.preventDefault(); toggleTypewriterMode(); return; }
+function setupKeyboardShortcuts(target = document) {
+  const ctrlActions = {
+    s: 'save', o: 'open-file', n: 'new', w: 'close-tab', '/': 'source-mode',
+    f: 'find', h: 'find-replace',
+  };
+  const shiftActions = { s: 'save-as', l: 'toggle-sidebar', o: 'open-folder' };
+  target.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
-      if (!dom.findBar.classList.contains('hidden')) { hideFindBar(); return; }
+      if (!dom.findBar.classList.contains('hidden')) hideFindBar();
+      return;
+    }
+    let action;
+    if (e.key === 'F8') action = 'focus-mode';
+    else if (e.key === 'F9') action = 'typewriter-mode';
+    else if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.length === 1) {
+      action = (e.shiftKey ? shiftActions : ctrlActions)[e.key.toLowerCase()];
+    }
+    if (action) {
+      e.preventDefault();
+      handleMenuAction(action);
     }
   });
 }
@@ -1584,16 +1598,13 @@ function setupKeyboardShortcuts() {
 function setupMenuActions() {
   window.api.on('menu-action', handleMenuAction);
   window.api.on('open-file', openPath);
-  window.api.on('open-folder', (folder) => openFolder(folder));
-}
-
-async function doMenuOpen() {
-  const filePath = await window.api.openFileDialog();
-  if (filePath) await openPath(filePath);
+  window.api.on('open-folder', openFolder);
 }
 
 async function handleMenuAction(action) {
   switch (action) {
+    case 'open-file': return window.api.openFileDialog();
+    case 'open-folder': return window.api.openFolderDialog();
     case 'new': await newFile(); break;
     case 'save': await saveFile(); break;
     case 'save-as': await saveFileAs(); break;
@@ -1603,13 +1614,13 @@ async function handleMenuAction(action) {
     case 'export-html': await exportHTML(); break;
     case 'find': showFindBar(false); break;
     case 'find-replace': showFindBar(true); break;
-    case 'toggle-sidebar': toggleSidebar(); break;
+    case 'toggle-sidebar': return toggleSidebar();
     case 'sidebar-outline': switchPanel('outline'); break;
-    case 'sidebar-recent': switchPanel('recent'); break;
-    case 'sidebar-files': switchPanel('files'); break;
+    case 'sidebar-recent': return switchPanel('recent');
+    case 'sidebar-files': return switchPanel('files');
     case 'focus-mode': toggleFocusMode(); break;
     case 'typewriter-mode': toggleTypewriterMode(); break;
-    case 'source-mode': toggleSourceMode(); break;
+    case 'source-mode': return toggleSourceMode();
     case 'theme-light': applyTheme('light'); break;
     case 'theme-dark': applyTheme('dark'); break;
     case 'theme-github': applyTheme('github'); break;

@@ -98,7 +98,6 @@ See [BUILD.md](BUILD.md) for full packaging details.
 - [x] Windows installer + portable build
 - [ ] Image paste & local image management
 - [ ] Custom theme support
-- [ ] Linux (AppImage / deb)
 
 ## License
 
